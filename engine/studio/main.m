@@ -1651,24 +1651,41 @@ static NSString *PGMSampleMainScript(void) {
     [self switchTab:nil];
 }
 
-- (void)quitForShot {
-    [NSApp terminate:nil];
-}
-
-- (void)saveWindowShot {
-    // 浅色外观：深色模式下文字是白色，PDF 背景是白的会看不见
-    self.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-    [self.window displayIfNeeded];
-    NSView *v = self.window.contentView;
-    // 走 PDF 而不是 cacheDisplay，后者会丢掉文字和 layer 背景
-    NSData *pdf = [v dataWithPDFInsideRect:v.bounds];
-    NSImage *img = [[NSImage alloc] initWithData:pdf];
-    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:img.TIFFRepresentation];
+- (void)saveWindowImage {
+    NSWindow *w = self.window;
+    [w displayIfNeeded];
+    CGImageRef img = CGWindowListCreateImage(CGRectNull,
+        kCGWindowListOptionIncludingWindow, (CGWindowID)w.windowNumber,
+        kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
+    if (!img) {
+        fprintf(stdout, "  窗口截图失败（可能缺少屏幕录制权限）\n");
+        fflush(stdout);
+        return;
+    }
+    // 去掉标题栏：按"窗口高 - 内容区高"裁掉顶部
+    size_t W = CGImageGetWidth(img), H = CGImageGetHeight(img);
+    CGFloat titleH = w.frame.size.height - w.contentLayoutRect.size.height;
+    size_t scale = (size_t)lround((double)W / MAX(w.frame.size.width, 1.0));
+    if (scale < 1) scale = 1;
+    size_t cut = (size_t)lround(titleH * (CGFloat)scale);
+    if (cut < H) {
+        CGImageRef cropped = CGImageCreateWithImageInRect(img,
+            CGRectMake(0, cut, W, H - cut));
+        CGImageRelease(img);
+        img = cropped;
+    }
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
+    CGImageRelease(img);
     NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     [png writeToFile:self.shotPath atomically:YES];
-    fprintf(stdout, "  截图: %s (%lu 字节)\n", self.shotPath.UTF8String,
+    fprintf(stdout, "  窗口截图: %s (%dx%d, %lu 字节)\n",
+            self.shotPath.UTF8String, (int)rep.pixelsWide, (int)rep.pixelsHigh,
             (unsigned long)png.length);
     fflush(stdout);
+}
+
+- (void)quitForShot {
+    [NSApp terminate:nil];
 }
 
 - (void)sectionChanged:(NSSegmentedControl *)sc {
@@ -2375,27 +2392,49 @@ int main(int argc, const char *argv[]) {
         }
         if (proj) [c loadProject:proj];
 
-        // 报窗口位置（供 screencapture -R 用）
-        if (getenv("PGM_STUDIO_FRAME")) {
+        // 外观固定（截图用，避免不同机器深浅色不一致）
+        const char *app = getenv("PGM_STUDIO_APPEARANCE");
+        if (app && *app) {
+            NSString *name = (strcmp(app, "light") == 0) ? NSAppearanceNameAqua
+                                                         : NSAppearanceNameDarkAqua;
+            NSAppearance *a = [NSAppearance appearanceNamed:name];
+            NSApp.appearance = a;
+            c.window.appearance = a;
+        }
+
+        // 截图模式：把窗口钉在固定位置，并报出内容区在屏幕上的矩形，
+        // 由外部用 screencapture -R 抓真实窗口（PDF 重绘会丢颜色和层背景）
+        BOOL hold = getenv("PGM_STUDIO_HOLD") != NULL;
+        if (hold || getenv("PGM_STUDIO_FRAME")) {
             NSWindow *w = c.window;
-            NSRect f = w.frame;
             NSScreen *scr = w.screen ?: NSScreen.mainScreen;
+            [w setFrameTopLeftPoint:NSMakePoint(NSMinX(scr.frame) + 80,
+                                                NSMaxY(scr.frame) - 120)];
+            [w makeKeyAndOrderFront:nil];
+            [w displayIfNeeded];
+            NSRect cr = [[w contentView] convertRect:[[w contentView] bounds]
+                                              toView:nil];
+            NSRect srect = [w convertRectToScreen:cr];
             CGFloat H = scr.frame.size.height;
             fprintf(stdout, "FRAME %d %d %d %d\n",
-                    (int)NSMinX(f), (int)(H - NSMaxY(f)),
-                    (int)f.size.width, (int)f.size.height);
+                    (int)NSMinX(w.frame), (int)(H - NSMaxY(w.frame)),
+                    (int)w.frame.size.width, (int)w.frame.size.height);
+            fprintf(stdout, "CONTENT %d %d %d %d\n",
+                    (int)NSMinX(srect), (int)(H - NSMaxY(srect)),
+                    (int)srect.size.width, (int)srect.size.height);
             fflush(stdout);
         }
 
-        // 截图模式：PGM_STUDIO_SHOT=路径 PGM_STUDIO_TAB=0/1/2
-        const char *shot = getenv("PGM_STUDIO_SHOT");
-        if (shot && *shot) {
-            c.shotPath = [NSString stringWithUTF8String:shot];
+        // 截图模式：PGM_STUDIO_WINSHOT=路径 PGM_STUDIO_TAB=0/1/2
+        const char *winshot = getenv("PGM_STUDIO_WINSHOT");
+        if (winshot && *winshot) {
+            c.shotPath = [NSString stringWithUTF8String:winshot];
             const char *tab = getenv("PGM_STUDIO_TAB");
-            NSInteger t = tab ? atoi(tab) : 0;
-            [c performSelector:@selector(selectTabIndex:) withObject:@(t) afterDelay:0.3];
-            [c performSelector:@selector(saveWindowShot) withObject:nil afterDelay:0.8];
-            [c performSelector:@selector(quitForShot) withObject:nil afterDelay:1.0];
+            [c performSelector:@selector(selectTabIndex:)
+                     withObject:@(tab ? atoi(tab) : 0)
+                     afterDelay:0.4];
+            [c performSelector:@selector(saveWindowImage) withObject:nil afterDelay:1.2];
+            [c performSelector:@selector(quitForShot) withObject:nil afterDelay:1.5];
         }
         [NSApp activateIgnoringOtherApps:YES];
         [NSApp run];
