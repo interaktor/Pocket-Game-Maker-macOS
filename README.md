@@ -10,12 +10,6 @@
 - 导出的游戏能直接发给别人双击玩，也能导出 PSP 用的 ISO
 - 兼容原版 PGM 和 PGM_CE 的工程与 `.ev` 脚本
 
-### 关键词 / Keywords
-
-`Pocket Game Maker` `PGM` `PGM Studio` `PGM_CE` `白枫` `掌机开发者之家` `掌机自制游戏`
-`PSP homebrew` `PSP visual novel` `文字游戏` `视觉小说` `AVG` `Galgame` `Lua`
-`macOS 移植` `Apple Silicon` `PPSSPP` `ISO` `同人游戏` `KiriKiri` `NScripter` `ONScripter`
-
 ## 界面
 
 **素材** —— 分类浏览，点一下复制指令，音频可试听
