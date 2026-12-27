@@ -193,6 +193,149 @@ static BOOL saveScaledPNG(NSString *src, NSSize target, NSString *dst) {
 @end
 
 // 导出 ISO 的选项：标题 + 游戏图标（ICON0）+ 背景图（PIC1）
+static NSColor *HLColor(NSString *nm, CGFloat dr, CGFloat dg, CGFloat db,
+                        CGFloat lr, CGFloat lg, CGFloat lb) {
+    if (@available(macOS 10.15, *)) {
+        return [NSColor colorWithName:nm dynamicProvider:^NSColor *(NSAppearance *a) {
+            NSAppearanceName m = [a bestMatchFromAppearancesWithNames:
+                @[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
+            BOOL dark = [m isEqualToString:NSAppearanceNameDarkAqua];
+            return [NSColor colorWithSRGBRed:(dark ? dr : lr) green:(dark ? dg : lg)
+                                        blue:(dark ? db : lb) alpha:1.0];
+        }];
+    }
+    return [NSColor colorWithSRGBRed:dr green:dg blue:db alpha:1.0];
+}
+
+static NSSet<NSString *> *HLLuaKeywords(void) {
+    static NSSet *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        s = [NSSet setWithArray:@[@"and",@"break",@"do",@"else",@"elseif",@"end",
+            @"false",@"for",@"function",@"if",@"in",@"local",@"nil",@"not",
+            @"or",@"repeat",@"return",@"then",@"true",@"until",@"while"]];
+    });
+    return s;
+}
+
+static NSSet<NSString *> *HLInstrs(void) {
+    static NSSet *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        s = [NSSet setWithArray:@[
+            @"allclear",@"textclear",@"textcl",@"textrecode",@"name",@"say",@"text",
+            @"bg",@"fg",@"fgcl",@"bgmov",@"bgon",@"bgeff",@"bgxy",
+            @"fgmov",@"fgon",@"fgeff",@"fgxy",
+            @"bgm",@"bgmstop",@"bgmfade",@"sound",@"soundstop",@"voice",@"voicestop",
+            @"voicereplay",@"playfile",@"video",@"pmplay",
+            @"wait",@"pause",@"waittime",@"quake",@"monocro",
+            @"jump",@"goto",@"gotoif",@"drawtitle",@"drawramus",@"drawload",
+            @"drawconfig",@"drawcg",@"quit",
+            @"msgboxon",@"msgboxoff",
+            @"animation",@"animationcl",@"ani",@"aniset",@"anion",@"anioff",@"anixy",
+            @"font",@"fontcolor",@"fontwidth",@"textlen",@"textline",@"fadetimereset",
+            @"speakmode",@"value",
+            @"mp3load",@"mp3play",@"mp3stop",@"mp3pause",@"mp3resume",@"mp3unload",
+            @"mp3replay",@"mp3playtimes",
+            @"wavload",@"wavplay",@"wavstop",@"wavpause",@"wavresume",@"wavunload",
+            @"wavvolume",@"wavplaytimes",
+            @"SET_TITLE_BUTTON",@"SET_TITLE_COORD",@"SET_TITLE_ICON",
+        ]];
+    });
+    return s;
+}
+
+static BOOL HLNameChar(unichar c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+static void HLApply(NSTextView *tv) {
+    NSTextStorage *ts = tv.textStorage;
+    NSString *s = tv.string;
+    NSUInteger n = s.length;
+    NSDictionary *base = @{NSFontAttributeName:
+        [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular],
+        NSForegroundColorAttributeName: NSColor.textColor};
+    NSColor *cComment = HLColor(@"hlc", 0.45,0.63,0.45, 0.33,0.55,0.33);
+    NSColor *cString  = HLColor(@"hls", 0.93,0.55,0.44, 0.70,0.25,0.18);
+    NSColor *cKeyword = HLColor(@"hlk", 0.90,0.48,0.80, 0.58,0.20,0.58);
+    NSColor *cInstr   = HLColor(@"hli", 0.48,0.71,0.95, 0.10,0.35,0.70);
+    NSColor *cNumber  = HLColor(@"hln", 0.92,0.72,0.42, 0.62,0.42,0.06);
+    NSColor *cLabel   = HLColor(@"hll", 0.95,0.79,0.45, 0.72,0.52,0.02);
+
+    [ts beginEditing];
+    [ts setAttributes:base range:NSMakeRange(0, n)];
+    NSUInteger i = 0;
+    while (i < n) {
+        unichar c = [s characterAtIndex:i];
+        if (c == '-' && i + 1 < n && [s characterAtIndex:i + 1] == '-') {
+            NSUInteger e = i;
+            while (e < n && [s characterAtIndex:e] != '\n') e++;
+            [ts addAttribute:NSForegroundColorAttributeName value:cComment
+                       range:NSMakeRange(i, e - i)];
+            i = e;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            unichar q = c;
+            NSUInteger e = i + 1;
+            while (e < n) {
+                unichar ch = [s characterAtIndex:e];
+                if (ch == '\\') { e += 2; continue; }
+                if (ch == q) { e++; break; }
+                e++;
+            }
+            [ts addAttribute:NSForegroundColorAttributeName value:cString
+                       range:NSMakeRange(i, e - i)];
+            i = e;
+            continue;
+        }
+        if (c >= '0' && c <= '9') {
+            NSUInteger e = i;
+            while (e < n) {
+                unichar ch = [s characterAtIndex:e];
+                if (!((ch >= '0' && ch <= '9') || ch == '.' || ch == 'x' || ch == 'X'))
+                    break;
+                e++;
+            }
+            [ts addAttribute:NSForegroundColorAttributeName value:cNumber
+                       range:NSMakeRange(i, e - i)];
+            i = e;
+            continue;
+        }
+        if (c == '*') {
+            if (i == 0 || !HLNameChar([s characterAtIndex:i - 1])) {
+                NSUInteger e = i + 1;
+                while (e < n && HLNameChar([s characterAtIndex:e])) e++;
+                if (e > i + 1) {
+                    [ts addAttribute:NSForegroundColorAttributeName value:cLabel
+                               range:NSMakeRange(i, e - i)];
+                    i = e;
+                    continue;
+                }
+            }
+            i++;
+            continue;
+        }
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+            NSUInteger e = i + 1;
+            while (e < n && HLNameChar([s characterAtIndex:e])) e++;
+            NSString *w = [s substringWithRange:NSMakeRange(i, e - i)];
+            NSColor *col = [HLLuaKeywords() containsObject:w] ? cKeyword
+                         : ([HLInstrs() containsObject:w] ? cInstr : nil);
+            if (col)
+                [ts addAttribute:NSForegroundColorAttributeName value:col
+                           range:NSMakeRange(i, e - i)];
+            i = e;
+            continue;
+        }
+        i++;
+    }
+    [ts endEditing];
+    tv.typingAttributes = base;
+}
+
 @interface ISOOptions : NSObject
 @property (strong) NSView *view;
 @property (strong) NSTextField *titleField;
@@ -798,6 +941,7 @@ static NSString *PGMSampleMainScript(void) {
     }
     self.curScript = path;
     self.editor.string = [self readText:path];
+    HLApply(self.editor);
     self.dirty = NO;
     self.saveBtn.enabled = NO;
     self.status.stringValue = [NSString stringWithFormat:@"%@  ·  可直接编辑，保存后重新运行",
@@ -1303,6 +1447,7 @@ static NSString *PGMSampleMainScript(void) {
     if (n.object != self.editor) return;
     self.dirty = YES;
     self.saveBtn.enabled = YES;
+    HLApply(self.editor);
 }
 
 #pragma mark - 网格（手写，不用 NSCollectionView）
