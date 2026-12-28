@@ -453,6 +453,9 @@ static void HLApply(NSTextView *tv) {
 @property (assign) NSInteger shotTab;
 @property (copy) NSString *shotPath;
 @property (assign) NSInteger curSection;
+@property (strong) NSSearchField *gridSearch;
+@property (strong) NSSlider *gridZoom;
+@property (strong) NSTextField *gridCount;
 @property (strong) NSArray<NSDictionary *> *swapSpecs;
 @property (strong) NSScrollView *layoutPanel;
 @property (strong) PGMDivider *layoutDivider;
@@ -761,11 +764,42 @@ static NSString *PGMSampleMainScript(void) {
     lsv.documentView = self.catTable;
     [self.assetView addSubview:lsv];
 
-    self.gridScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(170, 0, aw - 170, ah)];
+    self.gridSearch = [[NSSearchField alloc] initWithFrame:NSMakeRect(178, ah - 30, 220, 24)];
+    self.gridSearch.placeholderString = @"搜索当前分类";
+    self.gridSearch.target = self;
+    self.gridSearch.action = @selector(searchChanged:);
+    self.gridSearch.autoresizingMask = NSViewMinYMargin;
+    [self.assetView addSubview:self.gridSearch];
+
+    self.gridCount = [NSTextField labelWithString:@""];
+    self.gridCount.frame = NSMakeRect(404, ah - 27, 150, 18);
+    self.gridCount.font = [NSFont systemFontOfSize:11];
+    self.gridCount.textColor = NSColor.secondaryLabelColor;
+    self.gridCount.autoresizingMask = NSViewMinYMargin;
+    [self.assetView addSubview:self.gridCount];
+
+    self.gridZoom = [[NSSlider alloc] initWithFrame:NSMakeRect(aw - 208, ah - 30, 128, 24)];
+    self.gridZoom.minValue = 88;
+    self.gridZoom.maxValue = 220;
+    self.gridZoom.doubleValue = 132;
+    self.gridZoom.continuous = NO;
+    self.gridZoom.target = self;
+    self.gridZoom.action = @selector(zoomChanged:);
+    self.gridZoom.autoresizingMask = NSViewMinYMargin|NSViewMinXMargin;
+    [self.assetView addSubview:self.gridZoom];
+
+    NSTextField *zoomLbl = [NSTextField labelWithString:@"缩略图"];
+    zoomLbl.frame = NSMakeRect(aw - 264, ah - 27, 50, 18);
+    zoomLbl.font = [NSFont systemFontOfSize:11];
+    zoomLbl.textColor = NSColor.secondaryLabelColor;
+    zoomLbl.autoresizingMask = NSViewMinYMargin|NSViewMinXMargin;
+    [self.assetView addSubview:zoomLbl];
+
+    self.gridScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(170, 0, aw - 170, ah - 36)];
     self.gridScroll.hasVerticalScroller = YES;
     self.gridScroll.drawsBackground = NO;
     self.gridScroll.autoresizingMask = NSViewWidthSizable|NSViewHeightSizable;
-    self.gridDoc = [[PGMFlippedView alloc] initWithFrame:NSMakeRect(0, 0, aw - 170, ah)];
+    self.gridDoc = [[PGMFlippedView alloc] initWithFrame:NSMakeRect(0, 0, aw - 170, ah - 36)];
     self.gridScroll.documentView = self.gridDoc;
     [self.assetView addSubview:self.gridScroll];
 
@@ -1456,10 +1490,22 @@ static NSString *PGMSampleMainScript(void) {
     if (!self.gridDoc) return;
     for (NSView *v in self.gridDoc.subviews.copy) [v removeFromSuperview];
     if (self.selCat < 0 || self.selCat >= (NSInteger)self.categories.count) return;
-    NSArray<AssetItem *> *list = self.assets[self.categories[self.selCat]];
+    NSArray<AssetItem *> *all = self.assets[self.categories[self.selCat]];
+    NSString *q = self.gridSearch.stringValue.lowercaseString;
+    NSArray<AssetItem *> *list = all;
+    if (q.length) {
+        NSPredicate *p = [NSPredicate predicateWithBlock:^BOOL(AssetItem *ai, NSDictionary *b) {
+            return [ai.name.lowercaseString containsString:q];
+        }];
+        list = [all filteredArrayUsingPredicate:p];
+    }
+    self.gridCount.stringValue = (q.length && list.count != all.count)
+        ? [NSString stringWithFormat:@"%ld / %ld 项", (long)list.count, (long)all.count]
+        : [NSString stringWithFormat:@"%ld 项", (long)all.count];
     CGFloat clipW = self.gridScroll.contentView.bounds.size.width;
     if (clipW < 10) clipW = 600;
-    CGFloat tileW = 132, tileH = 116, pad = 10;
+    CGFloat z = self.gridZoom ? self.gridZoom.doubleValue : 132;
+    CGFloat tileW = z, tileH = z - 16, pad = 10;
     NSInteger cols = MAX(1, (NSInteger)((clipW - pad) / (tileW + pad)));
     NSInteger rows = (list.count + cols - 1) / cols;
     CGFloat totalH = pad + rows * (tileH + pad);
@@ -1467,6 +1513,7 @@ static NSString *PGMSampleMainScript(void) {
 
     for (NSInteger k = 0; k < (NSInteger)list.count; k++) {
         AssetItem *ai = list[k];
+        NSInteger idx = (list == all) ? k : [all indexOfObject:ai];
         NSInteger cx = k % cols, cy = k / cols;
         NSRect fr = NSMakeRect(pad + cx * (tileW + pad), pad + cy * (tileH + pad), tileW, tileH);
 
@@ -1477,7 +1524,7 @@ static NSString *PGMSampleMainScript(void) {
         b.image = ai.thumb;
         b.target = self;
         b.action = @selector(tileClicked:);
-        b.tag = k;
+        b.tag = idx;
         b.toolTip = ai.name;
 
         NSString *shown = ai.name.stringByDeletingPathExtension;
@@ -1491,7 +1538,7 @@ static NSString *PGMSampleMainScript(void) {
         b.attributedTitle = [[NSAttributedString alloc]
             initWithString:shown
                 attributes:@{ NSFontAttributeName: [NSFont systemFontOfSize:10],
-                              NSForegroundColorAttributeName: (k == self.selItem ? NSColor.controlAccentColor
+                              NSForegroundColorAttributeName: (idx == self.selItem ? NSColor.controlAccentColor
                                                                                 : NSColor.secondaryLabelColor),
                               NSParagraphStyleAttributeName: ps }];
         NSMenu *menu = [NSMenu new];
@@ -1509,6 +1556,14 @@ static NSString *PGMSampleMainScript(void) {
 
         [self.gridDoc addSubview:b];
     }
+}
+
+- (void)searchChanged:(id)sender {
+    [self rebuildGrid];
+}
+
+- (void)zoomChanged:(id)sender {
+    [self rebuildGrid];
 }
 
 - (void)revealAsset:(NSMenuItem *)mi {
