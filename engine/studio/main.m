@@ -531,19 +531,26 @@ static NSString *PGMSampleMainScript(void) {
     return [NSString stringWithFormat:@"-- %@", stem];
 }
 
+- (void)updateTitle {
+    self.window.title = self.projectRoot
+        ? [NSString stringWithFormat:@"PGM Studio — %@", self.projectRoot.lastPathComponent]
+        : @"PGM Studio";
+    self.window.documentEdited = (self.dirty || self.layoutDirty);
+}
+
 - (void)loadProject:(NSString *)root {
     if (self.projectRoot && ![root isEqualToString:self.projectRoot] &&
         ![self confirmDiscardIfNeeded:@"打开另一个工程"]) return;
 
     self.projectRoot = root;
     self.pathLabel.stringValue = root;
-    self.window.title = [NSString stringWithFormat:@"PGM Studio — %@", root.lastPathComponent];
     self.selItem = -1;
     self.selCat = -1;
     self.curScript = nil;
     self.editor.string = @"";
     self.dirty = NO;
     self.saveBtn.enabled = NO;
+    [self updateTitle];
     [NSUserDefaults.standardUserDefaults setObject:root forKey:@"lastProject"];
     {
         NSMutableArray *rec = [[NSUserDefaults.standardUserDefaults
@@ -977,6 +984,7 @@ static NSString *PGMSampleMainScript(void) {
     self.editor.string = [self readText:path];
     HLApply(self.editor);
     self.dirty = NO;
+    [self updateTitle];
     self.saveBtn.enabled = NO;
     self.status.stringValue = [NSString stringWithFormat:@"%@  ·  可直接编辑，保存后重新运行",
                                path.lastPathComponent];
@@ -1054,6 +1062,7 @@ static NSString *PGMSampleMainScript(void) {
     }
 
     self.saveBtn.enabled = (self.dirty || self.layoutDirty);
+    [self updateTitle];
     if (!failed)
         self.status.stringValue = done.count
             ? [NSString stringWithFormat:@"已保存 %@", [done componentsJoinedByString:@"、"]]
@@ -1482,6 +1491,7 @@ static NSString *PGMSampleMainScript(void) {
     self.dirty = YES;
     self.saveBtn.enabled = YES;
     HLApply(self.editor);
+    [self updateTitle];
 }
 
 #pragma mark - 网格（手写，不用 NSCollectionView）
@@ -2024,6 +2034,7 @@ static NSString *PGMSampleMainScript(void) {
     self.layoutDirty = YES;
     self.saveBtn.enabled = YES;
     [self updateFitWarning];
+    [self updateTitle];
 }
 
 - (void)loadGameFont {
@@ -2197,6 +2208,7 @@ static NSString *PGMSampleMainScript(void) {
     self.status.stringValue = self.showHandInGame
         ? @"游戏里会显示手型（⌘S 保存）"
         : @"游戏里不显示手型（⌘S 保存）";
+    [self updateTitle];
 }
 
 - (void)updateFitWarning {
@@ -2277,6 +2289,7 @@ static NSString *PGMSampleMainScript(void) {
 
     [self rebuildLayoutRows];
     self.layoutDirty = NO;
+    [self updateTitle];
 }
 
 - (BOOL)saveLayoutConfig {
@@ -2316,6 +2329,7 @@ static NSString *PGMSampleMainScript(void) {
     }
     self.layoutDirty = NO;
     self.status.stringValue = @"布局已写入 config.lua，重新运行即可生效";
+    [self updateTitle];
     return YES;
 }
 
