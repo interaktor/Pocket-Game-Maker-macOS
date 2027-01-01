@@ -412,7 +412,7 @@ static void HLApply(NSTextView *tv) {
 
 
 
-@interface StudioController : NSObject <NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate>
+@interface StudioController : NSObject <NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate, NSTextFieldDelegate>
 @property (strong) NSWindow *window;
 @property (strong) NSTableView *catTable;
 @property (strong) NSScrollView *gridScroll;
@@ -1960,13 +1960,16 @@ static NSString *PGMSampleMainScript(void) {
         sl.continuous = YES;
         [doc addSubview:sl];
 
-        NSTextField *val = [[NSTextField alloc] initWithFrame:NSMakeRect(0, y + 10, 64, 18)];
-        val.stringValue = @"—";
-        val.bezeled = NO; val.drawsBackground = NO; val.editable = NO; val.selectable = NO;
+        NSTextField *val = [[NSTextField alloc] initWithFrame:NSMakeRect(0, y + 9, 64, 20)];
+        val.identifier = k[0];
+        val.bezeled = YES;
+        val.bezelStyle = NSTextFieldRoundedBezel;
         val.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightMedium];
-        val.textColor = NSColor.labelColor;
         val.alignment = NSTextAlignmentRight;
         val.toolTip = k[0];
+        val.target = self;
+        val.action = @selector(layoutValueEdited:);
+        val.delegate = self;
         [doc addSubview:val];
 
         [self.layoutRows addObject:@[ sl, val, lbl ]];
@@ -2020,7 +2023,7 @@ static NSString *PGMSampleMainScript(void) {
         NSSlider *sl = row[0];
         NSTextField *val = row[1];
         sl.frame = NSMakeRect(sliderX, sl.frame.origin.y, sliderW, 26);
-        val.frame = NSMakeRect(valX, val.frame.origin.y, valW, 18);
+        val.frame = NSMakeRect(valX, val.frame.origin.y, valW, 20);
     }
 }
 
@@ -2035,6 +2038,35 @@ static NSString *PGMSampleMainScript(void) {
     self.saveBtn.enabled = YES;
     [self updateFitWarning];
     [self updateTitle];
+}
+
+- (void)applyLayoutText:(NSTextField *)tf {
+    NSSlider *sl = self.layoutSliders[tf.identifier];
+    if (!sl) return;
+    NSScanner *sc = [NSScanner scannerWithString:tf.stringValue];
+    long long v = 0;
+    BOOL ok = [sc scanLongLong:&v] && sc.isAtEnd;
+    if (!ok) v = (long long)sl.doubleValue;
+    v = MAX((long long)sl.minValue, MIN((long long)sl.maxValue, v));
+    sl.doubleValue = (double)v;
+    self.layoutValues[tf.identifier] = @(v);
+    tf.stringValue = [NSString stringWithFormat:@"%lld", v];
+    [self.previewView setValue:self.layoutValues forKey:@"values"];
+    [(NSView *)self.previewView setNeedsDisplay:YES];
+    self.layoutDirty = YES;
+    self.saveBtn.enabled = YES;
+    [self updateFitWarning];
+    [self updateTitle];
+}
+
+- (void)layoutValueEdited:(NSTextField *)tf {
+    [self applyLayoutText:tf];
+}
+
+- (void)controlTextDidEndEditing:(NSNotification *)note {
+    id obj = note.object;
+    if ([obj isKindOfClass:NSTextField.class] && self.layoutSliders[((NSTextField *)obj).identifier])
+        [self applyLayoutText:(NSTextField *)obj];
 }
 
 - (void)loadGameFont {
